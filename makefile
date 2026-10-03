@@ -9,7 +9,7 @@ fmt:
 
 # 启动后端以及将前端移动到后端
 run:
-	go run .
+	DATABASE_DRIVER=sqlite DATABASE_DSN=./data/llmio.db go run .
 
 add: fmt tidy
 	git add .

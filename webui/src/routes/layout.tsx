@@ -20,7 +20,6 @@ import {
   LogOut,
   MessageSquareText,
   Network,
-  PanelLeft,
   ScrollText,
   Settings2,
   Sparkles,
@@ -593,22 +592,26 @@ export default function Layout() {
       <header className="bg-background/95 supports-[backdrop-filter]:bg-background/75 fixed top-0 z-50 w-full border-b border-border backdrop-blur">
         <div className="flex h-14 items-center justify-between px-4 md:px-6">
           <div className="flex items-center gap-2 pl-0 md:pl-2">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 md:-ml-4"
-              onClick={handleToggleSidebar}
-              aria-label="切换侧边栏"
-            >
-              <PanelLeft className="h-4 w-4" />
-            </Button>
-
-            <Link to="/" className="flex items-center gap-2">
-              <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded bg-transparent">
-                <img src={iconSvg} alt="Orvion" className="size-10 object-cover" />
+            <div className="flex items-center gap-2">
+              <div
+                className="relative -left-4 flex size-10 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded bg-transparent transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                role="button"
+                tabIndex={0}
+                aria-label="切换侧边栏"
+                onClick={handleToggleSidebar}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    handleToggleSidebar();
+                  }
+                }}
+              >
+                <img src={iconSvg} alt="切换侧边栏" className="size-10 object-cover" />
               </div>
-              <span className="text-sm leading-none font-semibold text-foreground">Orvion</span>
-            </Link>
+              <Link to="/" className="text-sm leading-none font-semibold text-foreground">
+                Orvion
+              </Link>
+            </div>
           </div>
 
           <div
@@ -678,14 +681,6 @@ export default function Layout() {
                 </Popover>
               ) : null}
             </Badge>
-
-            {!isAuthKeyToken ? (
-              <Button variant="ghost" size="icon" className="size-8" asChild>
-                <Link to="/config" aria-label="系统配置">
-                  <Settings2 className="h-4 w-4" />
-                </Link>
-              </Button>
-            ) : null}
 
             <Button
               variant="ghost"

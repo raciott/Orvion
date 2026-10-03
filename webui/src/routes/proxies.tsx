@@ -10,7 +10,6 @@ import {
   Network,
   Pencil,
   Plus,
-  Search,
   Square,
   Trash2,
 } from "lucide-react";
@@ -19,7 +18,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -47,7 +45,6 @@ import {
 } from "@/components/ui/table";
 import {
   checkProxyRegion,
-  configAPI,
   createProxy,
   deleteProxy,
   getProxies,
@@ -84,23 +81,6 @@ const countryFlag = (countryCode: string) => {
   return [...code].map((char) => String.fromCodePoint(127397 + char.charCodeAt(0))).join("");
 };
 
-const formatCheckedAt = (value: string | null | undefined, now: number) => {
-  if (!value) return "从未检查";
-  const checkedAt = new Date(value);
-  const elapsed = Math.max(0, now - checkedAt.getTime());
-  if (elapsed < 60_000) return "刚刚";
-  if (elapsed < 60 * 60_000) return `${Math.floor(elapsed / 60_000)} 分钟前`;
-  const time = checkedAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-  const today = new Date(now);
-  if (checkedAt.toDateString() === today.toDateString()) return `今天 ${time}`;
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  if (checkedAt.toDateString() === yesterday.toDateString()) return `昨天 ${time}`;
-  return `${checkedAt.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" })} ${time}`;
-};
-
-const isStale = (value: string | null | undefined, now: number) => !value || now - new Date(value).getTime() > 24 * 60 * 60_000;
-
 const formatBytes = (bytes: number | undefined) => {
   if (!bytes) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -112,9 +92,6 @@ const formatBytes = (bytes: number | undefined) => {
   }
   return `${value >= 10 || unitIndex === 0 ? Math.round(value) : value.toFixed(1)} ${units[unitIndex]}`;
 };
-
-type AvailabilityFilter = "all" | "available" | "unavailable" | "unchecked";
-type SortMode = "default" | "name" | "latency" | "checked" | "usage";
 
 export default function ProxiesPage() {
   const [proxies, setProxies] = useState<Proxy[]>([]);
@@ -128,14 +105,6 @@ export default function ProxiesPage() {
   const [checkingIDs, setCheckingIDs] = useState<Set<number>>(new Set());
   const [revealedIDs, setRevealedIDs] = useState<Set<number>>(new Set());
   const [batchProgress, setBatchProgress] = useState({ running: false, completed: 0, total: 0 });
-  const [autoCheckInterval, setAutoCheckInterval] = useState("0");
-  const [autoCheckSaving, setAutoCheckSaving] = useState(false);
-  const [search, setSearch] = useState("");
-  const [protocol, setProtocol] = useState("all");
-  const [region, setRegion] = useState("all");
-  const [availability, setAvailability] = useState<AvailabilityFilter>("all");
-  const [sortMode, setSortMode] = useState<SortMode>("default");
-  const [now, setNow] = useState(Date.now());
   const batchControllerRef = useRef<AbortController | null>(null);
   const revealTimersRef = useRef<Map<number, number>>(new Map());
 
@@ -150,63 +119,23 @@ export default function ProxiesPage() {
     }
   }, []);
 
-  const fetchAutoCheckConfig = useCallback(async () => {
-    try {
-      const response = await configAPI.getConfig("proxy_health_check");
-      if (!response.value) {
-        setAutoCheckInterval("0");
-        return;
-      }
-      const config = JSON.parse(response.value) as { enabled?: boolean; interval_minutes?: number };
-      setAutoCheckInterval(config.enabled && [15, 30, 60].includes(config.interval_minutes || 0) ? String(config.interval_minutes) : "0");
-    } catch (error) {
-      toast.error(`获取自动检查配置失败: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }, []);
-
   useEffect(() => {
     void fetchProxies();
-    void fetchAutoCheckConfig();
-  }, [fetchAutoCheckConfig, fetchProxies]);
+  }, [fetchProxies]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     const revealTimers = revealTimersRef.current;
     return () => {
-      window.clearInterval(timer);
       batchControllerRef.current?.abort();
       revealTimers.forEach((timerID) => window.clearTimeout(timerID));
       revealTimers.clear();
     };
   }, []);
 
-  const regionOptions = useMemo(() => Array.from(new Set(proxies
-    .map((proxy) => proxy.ExitCountry || proxy.ExitCountryCode || proxy.ExitRegion || "")
-    .filter(Boolean))).sort((a, b) => a.localeCompare(b, "zh-CN")), [proxies]);
-
-  const visibleProxies = useMemo(() => {
-    const keyword = search.trim().toLowerCase();
-    const result = proxies.filter((proxy) => {
-      const regionText = [proxy.ExitCountry, proxy.ExitCountryCode, proxy.ExitRegion, proxy.ExitCity].filter(Boolean).join(" ").toLowerCase();
-      if (keyword && !proxy.Name.toLowerCase().includes(keyword)) return false;
-      if (protocol !== "all" && proxyProtocol(proxy.ProxyURL) !== protocol) return false;
-      if (region !== "all" && !regionText.includes(region.toLowerCase())) return false;
-      const checked = Boolean(proxy.RegionCheckedAt);
-      const healthChecked = checked && (proxy.CheckTotal || 0) > 0;
-      if (availability === "available" && (!healthChecked || proxy.HealthStatus !== 1)) return false;
-      if (availability === "unavailable" && (!healthChecked || proxy.HealthStatus === 1)) return false;
-      if (availability === "unchecked" && healthChecked) return false;
-      return true;
-    });
-    result.sort((a, b) => {
-      if (sortMode === "name") return a.Name.localeCompare(b.Name, "zh-CN");
-      if (sortMode === "latency") return (a.LatencyMS || Number.MAX_SAFE_INTEGER) - (b.LatencyMS || Number.MAX_SAFE_INTEGER);
-      if (sortMode === "checked") return new Date(b.RegionCheckedAt || 0).getTime() - new Date(a.RegionCheckedAt || 0).getTime();
-      if (sortMode === "usage") return (b.UsageCount || 0) - (a.UsageCount || 0);
-      return a.ID - b.ID;
-    });
-    return result;
-  }, [availability, protocol, proxies, region, search, sortMode]);
+  const visibleProxies = useMemo(
+    () => [...proxies].sort((a, b) => a.ID - b.ID),
+    [proxies]
+  );
 
   const openCreate = () => {
     setEditing(null);
@@ -279,7 +208,6 @@ export default function ProxiesPage() {
       CheckSuccesses: result.successes,
       CheckTotal: result.total,
     } : item));
-    setNow(Date.now());
   }, []);
 
   const checkOne = useCallback(async (proxy: Proxy, signal?: AbortSignal, notify = true) => {
@@ -332,23 +260,6 @@ export default function ProxiesPage() {
     else toast.success(`检查完成，${availableCount} / ${proxies.length} 个节点可用`);
   };
 
-  const saveAutoCheckConfig = async () => {
-    setAutoCheckSaving(true);
-    try {
-      const interval = Number(autoCheckInterval);
-      await configAPI.updateConfig("proxy_health_check", {
-        enabled: interval > 0,
-        interval_minutes: interval > 0 ? interval : 30,
-        concurrency: 3,
-      });
-      toast.success(interval > 0 ? `已开启每 ${interval} 分钟自动检查` : "已关闭自动健康检查");
-    } catch (error) {
-      toast.error(`保存自动检查配置失败: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      setAutoCheckSaving(false);
-    }
-  };
-
   const copyProxyURL = async (proxy: Proxy) => {
     try {
       await navigator.clipboard.writeText(proxy.ProxyURL);
@@ -372,7 +283,6 @@ export default function ProxiesPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-2xl font-semibold tracking-tight">代理列表</h1>
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">统一维护提供商访问上游时使用的代理，实时掌握出口地区与健康状态。</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -402,78 +312,6 @@ export default function ProxiesPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border/60 bg-card/75 px-4 py-3.5 shadow-sm">
-        <div className="flex items-start gap-3">
-          <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100 dark:bg-emerald-400/10 dark:text-emerald-300 dark:ring-emerald-400/20"><Activity className="size-4" /></div>
-          <div>
-          <div className="flex items-center gap-2 text-sm font-medium">自动健康检查<Badge variant="outline" className="rounded-full px-2 py-0 text-[10px]">{autoCheckInterval === "0" ? "已关闭" : `每 ${autoCheckInterval} 分钟`}</Badge></div>
-          <p className="mt-1 text-xs text-muted-foreground">后台最多 3 个并发，仅在可用状态变化时写入通知。</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <Select value={autoCheckInterval} onValueChange={setAutoCheckInterval}>
-            <SelectTrigger className="w-36 rounded-xl"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="0">关闭</SelectItem>
-              <SelectItem value="15">每 15 分钟</SelectItem>
-              <SelectItem value="30">每 30 分钟</SelectItem>
-              <SelectItem value="60">每 60 分钟</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button variant="outline" className="rounded-xl" onClick={() => void saveAutoCheckConfig()} disabled={autoCheckSaving}>
-            {autoCheckSaving ? "保存中..." : "保存"}
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/60 bg-card/70 p-3 shadow-sm">
-        <div className="mr-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          <Search className="size-4 text-primary" />
-          <span>筛选节点</span>
-        </div>
-        <div className="relative min-w-56 flex-1 sm:max-w-80">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索节点名称" className="h-9 rounded-xl border-border/60 bg-background/70 pl-9" />
-        </div>
-        <Select value={protocol} onValueChange={setProtocol}>
-          <SelectTrigger className="w-32 rounded-xl bg-background/70"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部协议</SelectItem>
-            <SelectItem value="http">HTTP</SelectItem>
-            <SelectItem value="socks5">SOCKS5</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={region} onValueChange={setRegion}>
-          <SelectTrigger className="w-36 rounded-xl bg-background/70"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部地区</SelectItem>
-            {regionOptions.map((item) => <SelectItem key={item} value={item}>{item}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <Select value={availability} onValueChange={(value) => setAvailability(value as AvailabilityFilter)}>
-          <SelectTrigger className="w-36 rounded-xl bg-background/70"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">全部状态</SelectItem>
-            <SelectItem value="available">可用</SelectItem>
-            <SelectItem value="unavailable">不可用</SelectItem>
-            <SelectItem value="unchecked">未检查</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={sortMode} onValueChange={(value) => setSortMode(value as SortMode)}>
-          <SelectTrigger className="w-36 rounded-xl bg-background/70"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="default">默认排序</SelectItem>
-            <SelectItem value="name">按名称</SelectItem>
-            <SelectItem value="latency">按延迟</SelectItem>
-            <SelectItem value="checked">按检查时间</SelectItem>
-            <SelectItem value="usage">按使用数量</SelectItem>
-          </SelectContent>
-        </Select>
-        <Badge variant="outline" className="ml-auto rounded-full bg-background/70 px-2.5 py-1 text-xs">
-          显示 {visibleProxies.length} / {proxies.length}
-        </Badge>
-      </div>
-
       <div className="min-h-0 flex-1 overflow-auto rounded-2xl border border-border/70 bg-card/80 shadow-[0_12px_30px_rgba(98,71,47,0.06)]">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-muted/90 backdrop-blur-sm">
@@ -498,7 +336,6 @@ export default function ProxiesPage() {
             ) : visibleProxies.map((proxy) => {
               const checked = Boolean(proxy.RegionCheckedAt);
               const healthChecked = checked && (proxy.CheckTotal || 0) > 0;
-              const stale = isStale(proxy.RegionCheckedAt, now);
               const location = checked
                 ? [proxy.ExitCountry, proxy.ExitRegion, proxy.ExitCity].filter((value, index, values) => value && values.indexOf(value) === index).join(" · ") || "地区未知"
                 : "未检查";
@@ -572,12 +409,6 @@ export default function ProxiesPage() {
                           {!healthChecked ? "未检查" : proxy.HealthStatus === 1 ? "可用" : "不可用"}
                         </Badge>
                         {healthChecked && proxy.HealthStatus === 1 && <span className="text-xs tabular-nums">{proxy.LatencyMS} ms</span>}
-                      </div>
-                      {healthChecked && (
-                        <div className="text-xs text-muted-foreground">{proxy.CheckSuccesses}/{proxy.CheckTotal} 成功 · {Math.round(proxy.SuccessRate || 0)}%</div>
-                      )}
-                      <div className={`text-xs ${stale ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`} title={proxy.RegionCheckedAt ? new Date(proxy.RegionCheckedAt).toLocaleString("zh-CN") : undefined}>
-                        {formatCheckedAt(proxy.RegionCheckedAt, now)}{stale && checked ? " · 建议复查" : ""}
                       </div>
                     </div>
                   </TableCell>

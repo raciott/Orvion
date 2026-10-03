@@ -43,7 +43,7 @@ import {
   type ProviderProxyTestResult,
 } from '@/lib/api';
 import { toast } from 'sonner';
-import { Settings, Network, Coins, FileClock, Type, Send, Github, Sparkles, Bot, Maximize2, Eye, EyeOff, Gauge, Loader2, Globe2, WifiOff } from 'lucide-react';
+import { Settings, Network, Coins, FileClock, Type, Send, Github, Sparkles, Bot, Activity, Maximize2, Eye, EyeOff, Gauge, Loader2, Globe2, WifiOff } from 'lucide-react';
 import {
   applyLoadingUIStyleSetting,
   loadingUIValues,
@@ -315,6 +315,8 @@ export default function ConfigPage() {
   const [telegramAgentImageModelOptions, setTelegramAgentImageModelOptions] = useState<Model[]>([]);
   const [displayConfigSaving, setDisplayConfigSaving] = useState(false);
   const [coreConfigSaving, setCoreConfigSaving] = useState(false);
+  const [proxyHealthCheckInterval, setProxyHealthCheckInterval] = useState('0');
+  const [proxyHealthCheckSaving, setProxyHealthCheckSaving] = useState(false);
   const [networkForwardingSaving, setNetworkForwardingSaving] = useState(false);
   const [proxyTestOpen, setProxyTestOpen] = useState(false);
   const [proxyTestLoading, setProxyTestLoading] = useState(false);
@@ -473,6 +475,24 @@ export default function ConfigPage() {
       }
     } catch (error) {
       console.error('Failed to load system log cleanup config:', error);
+    }
+
+    try {
+      const proxyHealthCheckResponse = await configAPI.getConfig('proxy_health_check');
+      if (proxyHealthCheckResponse.value) {
+        const proxyHealthCheckCfg = JSON.parse(proxyHealthCheckResponse.value) as {
+          enabled?: boolean;
+          interval_minutes?: number;
+        };
+        const interval = Number(proxyHealthCheckCfg.interval_minutes || 0);
+        setProxyHealthCheckInterval(
+          proxyHealthCheckCfg.enabled && [15, 30, 60].includes(interval) ? String(interval) : '0'
+        );
+      } else {
+        setProxyHealthCheckInterval('0');
+      }
+    } catch (error) {
+      console.error('Failed to load proxy health check config:', error);
     }
 
     try {
@@ -771,6 +791,24 @@ export default function ConfigPage() {
       toast.error('保存核心配置失败');
     } finally {
       setCoreConfigSaving(false);
+    }
+  };
+
+  const onProxyHealthCheckSubmit = async () => {
+    const interval = Number(proxyHealthCheckInterval);
+    try {
+      setProxyHealthCheckSaving(true);
+      await configAPI.updateConfig('proxy_health_check', {
+        enabled: interval > 0,
+        interval_minutes: interval > 0 ? interval : 30,
+        concurrency: 3,
+      });
+      toast.success(interval > 0 ? `已开启每 ${interval} 分钟自动检查` : '已关闭自动健康检查');
+    } catch (error) {
+      console.error('Failed to save proxy health check config:', error);
+      toast.error('保存代理自动检查配置失败');
+    } finally {
+      setProxyHealthCheckSaving(false);
     }
   };
 
@@ -1415,6 +1453,39 @@ export default function ConfigPage() {
               </Button>
               <Button type="button" onClick={() => void onCoreConfigSubmit()} disabled={coreConfigSaving}>
                 {coreConfigSaving ? '保存中...' : '保存配置'}
+              </Button>
+            </CardFooter>
+          </Card>
+
+          <Card className="h-full gap-1 rounded-2xl border border-border/60 bg-card/90 shadow-[0_18px_45px_rgba(0,0,0,0.08)] lg:order-6 xl:order-6">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                <Activity className="size-4 text-emerald-600" />
+                代理自动检查
+              </CardTitle>
+              <CardDescription className="text-xs">
+                定期检查代理节点健康状态，最多 3 个并发。
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex-1 space-y-4">
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/50 px-3 py-2">
+                <span className="text-xs text-muted-foreground">检查间隔</span>
+                <Select value={proxyHealthCheckInterval} onValueChange={setProxyHealthCheckInterval}>
+                  <SelectTrigger className="h-9 w-36 bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="0">关闭</SelectItem>
+                    <SelectItem value="15">每 15 分钟</SelectItem>
+                    <SelectItem value="30">每 30 分钟</SelectItem>
+                    <SelectItem value="60">每 60 分钟</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </CardContent>
+            <CardFooter className="justify-end">
+              <Button type="button" onClick={() => void onProxyHealthCheckSubmit()} disabled={proxyHealthCheckSaving}>
+                {proxyHealthCheckSaving ? '保存中...' : '保存配置'}
               </Button>
             </CardFooter>
           </Card>

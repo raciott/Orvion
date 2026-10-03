@@ -396,9 +396,6 @@ export default function AuthKeysPage() {
         <div className="min-w-0">
           <h2 className="text-2xl font-bold tracking-tight">API Key 管理</h2>
         </div>
-        <Button onClick={handleCreate} className="shrink-0">
-          <Plus className="size-4 " />
-        </Button>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -440,6 +437,16 @@ export default function AuthKeysPage() {
                 <SelectItem value="restricted">指定模型</SelectItem>
               </SelectContent>
             </Select>
+          </div>
+          <div className="flex items-end justify-self-end lg:col-start-5">
+            <Button
+              onClick={handleCreate}
+              className="h-8 w-8 shrink-0 p-0"
+              aria-label="新增 API Key"
+              title="新增 API Key"
+            >
+              <Plus className="size-4" />
+            </Button>
           </div>
         </div>
       </div>
